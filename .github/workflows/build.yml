@@ -1,0 +1,36 @@
+name: Build iPad app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Compile (unsigned)
+        run: |
+          xcodebuild -version
+          xcodebuild -project ComixWrap.xcodeproj -target ComixWrap \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build
+      - name: Package the IPA
+        run: |
+          app=build/Release-iphoneos/ComixWrap.app
+          test -f "$app/ComixWrap"
+          test -f "$app/Assets.car"
+          test -f "$app/Settings.bundle/Root.plist"
+          mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry ComixWrap.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ComixWrap
+          path: ComixWrap.ipa
+          if-no-files-found: error
