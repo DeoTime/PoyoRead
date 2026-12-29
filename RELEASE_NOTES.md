@@ -19,4 +19,4 @@
 - This version has been tested in a desktop browser, but not yet on an iPad.
 - Google may refuse searches from inside an app. If it does, the site's own search takes over.
 
-Open `PoyoRead.ipa` in LiveContainer to install it. The README has the steps.
+Open `PoyoRead.ipa` in LiveContainer to install it.

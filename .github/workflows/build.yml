@@ -1,8 +1,6 @@
 name: Build iPad app
 on:
   push:
-    # A README change alone should not offer everyone an update.
-    paths-ignore: [README.md]
   workflow_dispatch:
 permissions:
   contents: read
