@@ -1,0 +1,15 @@
+## New in 1.1
+
+- **Tablet controls:** a bar for browsing, and reader bars that stay out of the way until you tap the middle.
+- **Page flip:** manga pages turn like paper. Webtoons scroll.
+- **Search with Google:** handles typos, descriptions and Japanese names. What you type is sent to Google and AniList.
+- **Library:** remembers your page in every chapter and leads on to the next one.
+- **Offline chapters:** save one chapter, or the next 5 or 20.
+- **Cleaner pages:** ads, comments and reviews are hidden.
+
+## Before you install
+
+- This version has been tested in a desktop browser, but not yet on an iPad.
+- Google may refuse searches from inside an app. If it does, the site's own search takes over.
+
+Open `ComixWrap.ipa` in LiveContainer to install it. The README has the steps.

@@ -18,6 +18,8 @@ final class WebViewController: UIViewController {
     private var urlObservation: NSKeyValueObservation?
     private var noticeTimer: Timer?
     private var noticeURL: URL?
+    private var isCheckingForUpdate = false
+    private var hasCheckedAtLaunch = false
 
     init() {
         let configuration = WKWebViewConfiguration()
@@ -71,6 +73,13 @@ final class WebViewController: UIViewController {
         downloads.resume()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !hasCheckedAtLaunch else { return }
+        hasCheckedAtLaunch = true
+        checkForUpdate()
+    }
+
     // MARK: Loading
 
     private func installScripts() {
@@ -106,10 +115,12 @@ final class WebViewController: UIViewController {
         if webView.url == nil { openPage(requestedURL ?? Site.home) } else { webView.reload() }
     }
 
-    /// Picks up a new site address typed into the iPad's Settings app.
     @objc private func cameToForeground() {
+        // Picks up a new site address typed into the iPad's Settings app.
         if Site.home != loadedHome { openPage(Site.home) }
         downloads.comeBack()
+        // Launching always checks. Switching back to the app only does so now and then.
+        if Updater.isCheckDue { checkForUpdate() }
     }
 
     private func showError(_ error: Error) {
@@ -153,6 +164,12 @@ final class WebViewController: UIViewController {
     /// The home address forwarded to a different site, so ask before following it.
     private func offerNewHome(_ url: URL) {
         guard let newHome = Site.parse(url.absoluteString), let host = newHome.host else { return }
+        // Another message, such as an update offer, is already up. "Try again" brings this question back.
+        guard presentedViewController == nil else {
+            errorLabel.text = "The site now points to \(host)."
+            errorView.isHidden = false
+            return
+        }
         let alert = UIAlertController(
             title: "The site now points to \(host)",
             message: "Only switch if you trust this address.",
@@ -173,6 +190,49 @@ final class WebViewController: UIViewController {
         guard presentedViewController == nil else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: Updates
+
+    private func checkForUpdate() {
+        guard !isCheckingForUpdate else { return }
+        isCheckingForUpdate = true
+        Task {
+            defer { isCheckingForUpdate = false }
+            do {
+                if let update = try await Updater.findUpdate() {
+                    // Wait for any other message to close, so the offer isn't lost.
+                    while presentedViewController != nil || view.window == nil {
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                    offer(update)
+                } else {
+                    Updater.waitBeforeNextCheck(hours: 1)
+                }
+            } catch {
+                // Probably offline. The app checks again the next time it opens.
+            }
+        }
+    }
+
+    private func offer(_ update: Updater.Update) {
+        Updater.waitBeforeNextCheck(hours: 1)
+        let appFolder = Bundle.main.bundleURL.lastPathComponent
+        let alert = UIAlertController(
+            title: "Version \(update.version) is available",
+            message: Updater.isInLiveContainer
+                ? "LiveContainer restarts to install it. Tap OK when it asks to open a web page, "
+                    + "then pick \(appFolder) to replace this version. You stay signed in."
+                : "Download it from the release page.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Later", style: .cancel) { _ in Updater.waitBeforeNextCheck(hours: 24) })
+        alert.addAction(UIAlertAction(title: "Update", style: .default) { _ in
+            Task {
+                if await !UIApplication.shared.open(update.link) { await UIApplication.shared.open(update.page) }
+            }
+        })
         present(alert, animated: true)
     }
 
@@ -326,7 +386,7 @@ extension WebViewController: WKScriptMessageHandler {
     private func search(_ request: SearchRequest) {
         Task {
             let answer = await webSearch.find(request.text)
-            webView.evaluateJavaScript("globalThis.comixWebSearchDone?.(\(request.id), \(answer)); null", in: nil, in: .defaultClient)
+            tell("comixWebSearchDone", "\(request.id), \(answer)")
         }
     }
 
@@ -356,12 +416,17 @@ extension WebViewController: WKScriptMessageHandler {
     }
 
     private func showDownloads(_ list: String) {
-        webView.evaluateJavaScript("globalThis.comixDownloadsChanged?.(\(list)); null", in: nil, in: .defaultClient)
+        tell("comixDownloadsChanged", list)
     }
 
     /// A page brought back by the Back gesture still has the progress from when it was left.
     private func showProgress() {
-        webView.evaluateJavaScript("globalThis.comixProgressChanged?.(\(Site.progress ?? "{}")); null", in: nil, in: .defaultClient)
+        tell("comixProgressChanged", Site.progress ?? "{}")
+    }
+
+    /// Calls one of this app's own functions in the page, if the page has it.
+    private func tell(_ function: String, _ arguments: String) {
+        webView.evaluateJavaScript("globalThis.\(function)?.(\(arguments)); null", in: nil, in: .defaultClient)
     }
 
     private func savedCopy(of path: String) -> URL? {

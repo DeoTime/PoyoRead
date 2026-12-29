@@ -1,9 +1,16 @@
 name: Build iPad app
 on:
   push:
+    # A README change alone should not offer everyone an update.
+    paths-ignore: [README.md]
   workflow_dispatch:
 permissions:
   contents: read
+# Builds of a branch run one at a time, so an older one can't be released after a newer one.
+concurrency: build-${{ github.ref }}
+env:
+  # The app compares this with its own version to spot an update, so it must go up every time.
+  VERSION: 1.1.${{ github.run_number }}
 jobs:
   build:
     runs-on: macos-latest
@@ -15,11 +22,16 @@ jobs:
           brew install xcodegen
           xcodegen generate
       - name: Compile (unsigned)
+        shell: bash   # so that a failed build is not hidden by tee
         run: |
           xcodebuild -version
           xcodebuild -project ComixWrap.xcodeproj -target ComixWrap \
             -configuration Release -sdk iphoneos \
-            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build 2>&1 | tee build.log
+      - name: Show what did not compile
+        if: failure()
+        run: grep "error:" build.log | sort -u | head -9 | sed "s|$PWD/||; s/^/::error::/"
       - name: Package the IPA
         run: |
           app=build/Release-iphoneos/ComixWrap.app
@@ -28,6 +40,7 @@ jobs:
           test -f "$app/Settings.bundle/Root.plist"
           for file in Progress UI PageFlip Library Search Controls GoogleResults PageLinks Offline; do test -f "$app/$file.js"; done
           test -f "$app/Offline.html"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$VERSION"
           mkdir Payload
           cp -R "$app" Payload/
           zip -qry ComixWrap.ipa Payload
@@ -36,3 +49,64 @@ jobs:
           name: ComixWrap
           path: ComixWrap.ipa
           if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ComixWrap
+      # LiveContainer reads this file to find the IPA when the app asks it to install an update.
+      - name: Write the install manifest
+        run: |
+          cat > manifest.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>items</key>
+            <array>
+              <dict>
+                <key>assets</key>
+                <array>
+                  <dict>
+                    <key>kind</key>
+                    <string>software-package</string>
+                    <key>url</key>
+                    <string>$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG/ComixWrap.ipa</string>
+                  </dict>
+                </array>
+                <key>metadata</key>
+                <dict>
+                  <key>bundle-identifier</key>
+                  <string>com.comixwrap.app</string>
+                  <key>bundle-version</key>
+                  <string>$VERSION</string>
+                  <key>kind</key>
+                  <string>software</string>
+                  <key>title</key>
+                  <string>Comix</string>
+                </dict>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ComixWrap.ipa manifest.plist --clobber
+          else
+            gh release create "$TAG" ComixWrap.ipa manifest.plist \
+              --target "$GITHUB_SHA" --title "Comix $VERSION" --notes-file RELEASE_NOTES.md
+          fi

@@ -13,6 +13,7 @@ A small iPad and iPhone app (iOS/iPadOS 16 or later) that shows comix.li full sc
 - While browsing, swipe from the left or right edge to go back or forward, and pull down to reload.
 - With a keyboard: Cmd-R reloads, Cmd-[ goes back, Cmd-] goes forward.
 - If the site moves, you can change the address without rebuilding (see below).
+- Tells you when a new version is out and has LiveContainer install it (see below).
 
 ## Controls
 
@@ -60,11 +61,9 @@ The site's ads, share buttons, comments and reviews are hidden.
 
 ## Get the IPA
 
-GitHub builds the app on a Mac after every push.
+Download `ComixWrap.ipa` from the [latest release](https://github.com/DeoTime/comix-wrapper/releases/latest).
 
-1. Open the repository's **Actions** tab and pick the latest finished **Build iPad app** run.
-2. Download **ComixWrap** under Artifacts (you need to be signed in to GitHub).
-3. Unzip it to get `ComixWrap.ipa`.
+GitHub builds the app on a Mac and publishes a release after every push to `master`, unless only this README changed. The release text comes from `RELEASE_NOTES.md`. Pushes to other branches are built but not released. Their IPA is under Artifacts in the **Actions** tab.
 
 ## Install it in LiveContainer
 
@@ -73,6 +72,18 @@ GitHub builds the app on a Mac after every push.
 3. Tap the app to run it.
 
 The IPA is unsigned. LiveContainer signs it with its own certificate, so this app does not use one of your free app slots or need its own weekly reinstall. LiveContainer itself still has to be refreshed as usual.
+
+## Updates
+
+The app looks for a new release every time it starts, and at most once an hour when you switch back to it. When there is one, a message pops up:
+
+1. Tap **Update**. LiveContainer asks if it may open a web page and close the app. Tap **OK**.
+2. LiveContainer restarts and downloads the new version.
+3. When it says the app already exists, pick `com.comixwrap.app.app` to replace it. Your sign-in and settings are kept. **Install as new** would add a second, empty copy.
+
+**Later** hides the message until the app next starts, or for a day if you leave it running. Installing this way needs LiveContainer 3.7 or later. Outside LiveContainer, **Update** opens the release page instead.
+
+Version 1.0 can't update itself, so install the first release after it by hand.
 
 ## Change the site address
 
