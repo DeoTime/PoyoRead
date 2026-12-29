@@ -8,7 +8,7 @@ A small iPad and iPhone app (iOS/iPadOS 16 or later) that shows comix.li full sc
 - Turns manga pages like paper, following your finger.
 - Remembers your page in every chapter and shows what you are reading on a shelf on the home page.
 - Saves chapters on the iPad to read without a connection.
-- Replaces the site's search with a faster, larger one.
+- Replaces the site's search with one that uses Google, so typos and descriptions work.
 - Hides the invisible link that turns taps into pop-ups, and blocks jumps to other sites. A notice lets you open a blocked link in your browser.
 - While browsing, swipe from the left or right edge to go back or forward, and pull down to reload.
 - With a keyboard: Cmd-R reloads, Cmd-[ goes back, Cmd-] goes forward.
@@ -22,24 +22,34 @@ A small iPad and iPhone app (iOS/iPadOS 16 or later) that shows comix.li full sc
 
 - Swipe to turn the page like paper, or tap the left or right side. Manga turns right to left, everything else left to right.
 - **Page flip** at the top switches between turning pages and scrolling. Manga starts with page turning, and Korean and Chinese webtoons start with scrolling. Your choice is remembered for each kind.
-- Tap the middle to show or hide the controls. They also hide when you scroll on.
+- Tap the middle to show or hide the controls. They also hide when you scroll on, and stay hidden when a chapter opens.
 - Drag the slider at the bottom to jump to a page.
 - Tap the chapter number at the top for the chapter catalogue, which shows what you have read.
 - Your page in every chapter is saved, so closing the app or the chapter never loses your place.
-- The end of a chapter shows one large button for the next chapter.
+- The end of a chapter shows one large button for the next chapter. Turning the page once more goes there too.
+- A finished chapter leads on to the next one in Continue and on the shelf.
 - Auto scrolls for you. Tap the middle, then Pause, to stop it.
 
 ## Search
 
-Results appear as you type, with the closest titles first. You can narrow them by type, status and genre. If nothing matches, it tries a looser search and says so. It follows the site's own content settings.
+Results appear when you pause typing, or press Return.
+
+- Google finds the titles, limited to the site. Covers and details come from the site.
+- AniList recognises titles by their other names, such as Shingeki no Kyojin for Attack on Titan.
+- The site's own search adds titles with the same words. It also takes over, and says so, if Google doesn't answer or finds nothing.
+- You can narrow results by type, status and genre. Choosing another order uses the site's own search.
+- It follows the site's own content settings.
+
+What you type is sent to Google and AniList.
 
 ## Library and downloads
 
 - **Reading** lists every title you have started, with your page and how many chapters are ahead of it.
 - To save a chapter, tap **Save** while reading, or use the buttons in a title's chapter list. **Save** can also take the next 5 or 20 chapters.
-- **Downloaded** opens saved chapters without a connection. Tap **Edit** to delete them.
+- **Downloaded** opens saved chapters without a connection. Tap **Edit** to delete them. You can undo a delete for a few seconds, but not **Delete all**.
 - If a page can't load and that chapter is saved, the saved copy opens instead.
-- Saving runs while the app is on screen and carries on the next time you open it.
+- Saving runs while the app is on screen and carries on the next time you open it. The iPad stays awake meanwhile.
+- If a chapter can't be saved, the ones after it still are. **Downloaded** says what went wrong and has **Try again**.
 - Saved chapters have the same controls, but no zoom.
 - If you are signed in to the site, saving a chapter may count as reading it there.
 - Deleting the app, or its container in LiveContainer, deletes the downloads.

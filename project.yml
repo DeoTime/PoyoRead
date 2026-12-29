@@ -21,6 +21,8 @@ targets:
         buildPhase: resources
       - path: App/Controls.js
         buildPhase: resources
+      - path: App/GoogleResults.js
+        buildPhase: resources
       - path: App/PageLinks.js
         buildPhase: resources
       - path: App/Offline.js

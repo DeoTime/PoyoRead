@@ -1,12 +1,13 @@
 // Runs in a second, hidden web view when a chapter is being saved. It steps through the chapter
 // in the site's own reader and reports the address of every page image. Downloads.swift saves them.
-// comixSearchFor says what is wanted: { pages, next }.
+// comixSearchFor says what is wanted: { id, pages, next }.
 (async () => {
-  const send = (message) => webkit.messageHandlers.comixPages.postMessage(JSON.stringify({ path, ...message }));
+  const send = (message) => webkit.messageHandlers.comixPages.postMessage(JSON.stringify({ id: globalThis.comixSearchFor.id, path, ...message }));
   const path = location.pathname;
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  // Counts its own steps, not the clock, which runs on while iPadOS has the app paused.
   const waitFor = async (find, ms, problem) => {
-    for (const end = Date.now() + ms; Date.now() < end; await pause(40)) {
+    for (let left = ms; left > 0; left -= 40, await pause(40)) {
       const found = find();
       if (found) return found;
     }

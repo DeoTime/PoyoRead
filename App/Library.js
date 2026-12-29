@@ -3,16 +3,19 @@
 globalThis.comixDownloads = ({ ui, onChange }) => {
   const port = globalThis.webkit?.messageHandlers?.comixDownloads;
   let chapters = new Map(), run = { isRunning: false, finished: 0 };
-  const leaving = new Set();   // just deleted here, while that can still be undone
+  const leaving = new Map();   // just deleted here, while that can still be undone, and how to undo it
   globalThis.comixDownloadsChanged = ({ chapters: list, ...rest }) => {
     chapters = new Map(list.map((chapter) => [chapter.path, chapter]));
     run = rest;
-    for (const path of leaving) if (!chapters.has(path)) leaving.delete(path);
     onChange();
   };
   const send = (message) => port?.postMessage(JSON.stringify(message));
   const all = () => [...chapters.values()].filter(({ path }) => !leaving.has(path));
-  const stay = (paths) => { for (const path of paths) leaving.delete(path); onChange(); };
+  const removeForGood = (paths) => {
+    for (const path of paths) { leaving.delete(path); chapters.delete(path); }
+    send({ action: 'remove', paths });
+    onChange();
+  };
   send({ action: 'list' });
   return {
     available: !!port,
@@ -21,15 +24,16 @@ globalThis.comixDownloads = ({ ui, onChange }) => {
     get: (path) => (leaving.has(path) ? undefined : chapters.get(path)),
     refresh: () => send({ action: 'list' }),
     add(paths, more = 0) {
-      if (paths.some((path) => leaving.has(path))) { ui.undo.settle(true); stay(paths); }
+      for (const path of paths) leaving.get(path)?.();
       send({ action: 'add', paths, more });
     },
-    remove(paths, text) {
-      for (const path of paths) leaving.add(path);
-      ui.undo.offer(text, () => send({ action: 'remove', paths }), () => stay(paths));
+    remove(path, text) {
+      const { more } = chapters.get(path) || {};
+      leaving.set(path, ui.undo.offer(more ? `${text}. The ${more} after it won’t be saved either` : text,
+        () => removeForGood([path]), () => { leaving.delete(path); onChange(); }));
       onChange();
     },
-    removeForGood: (paths) => send({ action: 'remove', paths }),
+    removeForGood,
     open: (path) => send({ action: 'open', paths: [path] }),
     retry: () => send({ action: 'retry' }),
     stop: () => send({ action: 'stop' }),
@@ -74,9 +78,14 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
     const [page, total] = entry.chapters[number] || [];
     if (!(page >= total)) return at(entry.path, '');
     if (entry.next) return at(entry.next, downloads.isOffline() && !isSaved(entry.next) ? 'Up next, not saved' : 'Up next');
+    if (downloads.isOffline()) {
+      const later = downloads.all().map(({ path }) => path).filter((path) => placeOf(path).title === title && isSaved(path) && numberOf(path) > Number(number));
+      if (later.length) return at(later.sort((a, b) => numberOf(a) - numberOf(b))[0], 'Next saved');
+      return { lines: [`Chapter ${number}`, 'No later chapter is saved'], done: 1, open: () => openChapter(entry.path) };
+    }
     // Its address isn't known yet, for example when it came out later. Controls.js finds it from the finished one.
     if (entry.info?.latest > Number(number)) return { lines: [`After chapter ${number}`, 'Up next'], done: 0, open: () => go(`${entry.path}#cw-next`) };
-    return { lines: [`Chapter ${number}`, 'All caught up'], done: 1, open: () => (downloads.isOffline() ? openChapter(entry.path) : go(`/title/${title}`)) };
+    return { lines: [`Chapter ${number}`, 'All caught up'], done: 1, open: () => go(`/title/${title}`) };
   };
   const readingCard = (item, onRemove) => {
     const [title, entry] = item, { lines, done, open: readNow } = readOn(item);
@@ -99,6 +108,9 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
   const tabs = chips('Show', [['reading', 'Reading'], ['saved', 'Downloaded']], (value) => { tab = value; editing = false; render(); });
   screen.body.append(...(downloads.available ? [tabs] : []), body);
 
+  // The next item moves under your finger as one goes, so a double tap would take that one too.
+  let removedAt = -1e9;
+  const once = (remove) => { if (performance.now() - removedAt > 400) { removedAt = performance.now(); remove(); } };
   const removeTitle = ([title, entry]) => reading.remove(title, `Removed ${nameOf(title, entry.info)}`, () => { render(); drawShelf(); });
   const size = (bytes) => (bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
 
@@ -108,14 +120,16 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
     const list = chapters.sort((a, b) => numberOf(a.path) - numberOf(b.path)).map(({ path, status, pages, problem }) => {
       const isDone = status === 'done', number = numberOf(path);
       const state = isDone ? count(pages, 'page') : downloads.label(downloads.get(path));
+      const text = make('span', { textContent: status === 'failed' && problem ? `${problem}. ${state}` : state });
       const chip = make('button', { type: 'button', className: `chip chapter ${status} ${editing ? 'removes' : ''}` },
-        make('strong', { textContent: `Ch. ${number}` }), make('span', { textContent: status === 'failed' && problem ? `${problem}. ${state}` : state }));
+        make('strong', { textContent: `Ch. ${number}` }), text);
+      if (status === 'saving') live.push(() => setText(text, downloads.label(downloads.get(path))));
       if (editing) {
         chip.append(cross());
         chip.setAttribute('aria-label', `Delete chapter ${number} of ${name}`);
       }
       chip.addEventListener('click', () => {
-        if (editing) downloads.remove([path], `Deleted chapter ${number} of ${name}`);
+        if (editing) once(() => downloads.remove(path, `Deleted chapter ${number} of ${name}`));
         else if (isDone) downloads.isOffline() ? location.assign(path) : downloads.open(path);
         else if (status === 'failed') downloads.add([path]);
       });
@@ -126,23 +140,40 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
     all.addEventListener('click', () => confirm({
       title: 'Delete all?', text: `${name}: ${count(chapters.length, 'chapter')}, ${size(bytes)}. This can’t be undone. Your reading progress stays.`,
       yes: `Delete ${count(chapters.length, 'chapter')}`, no: 'Keep them',
-      onYes: () => downloads.removeForGood(chapters.map((chapter) => chapter.path)),
+      // More may have been added since the question came up.
+      onYes: () => downloads.removeForGood(downloads.all().map(({ path }) => path).filter((path) => placeOf(path).title === title)),
     }));
+    const total = make('span', { className: 'meta', textContent: size(bytes) });
+    live.push(() => setText(total, size(downloads.all().filter(({ path }) => placeOf(path).title === title).reduce((sum, chapter) => sum + chapter.bytes, 0))));
     const cover = coverOf(title, reading.get(title)?.info);
     const art = make('div', { className: 'cover' }, ...(cover ? [make('img', { src: cover, alt: '' })] : []));
-    return make('section', { className: 'saved' }, art, make('div', {}, make('header', {}, make('h3', { textContent: name }), make('span', { className: 'meta', textContent: size(bytes) }), all),
+    return make('section', { className: 'saved' }, art, make('div', {}, make('header', {}, make('h3', { textContent: name }), total, all),
       make('div', { className: 'chips' }, ...list)));
   };
 
+  // While chapters are saved, news comes in several times a second. Buttons that were replaced under a
+  // finger would lose the tap, so news that only changes numbers just updates the text.
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  let live = [], drawnState = '', pressing = false;
+  screen.body.addEventListener('pointerdown', () => { pressing = true; });
+  for (const type of ['pointerup', 'pointercancel']) {
+    addEventListener(type, () => { if (pressing) setTimeout(() => { pressing = false; render(); }, 100); }, true);
+  }
   const render = () => {
     if (!screen.isOpen()) return;
     const inProgress = reading.all(), saved = downloads.all();
+    const state = JSON.stringify([tab, editing, tab === 'reading' ? inProgress : [downloads.isRunning(), !!downloads.report(),
+      saved.map(({ path, status, problem, name }) => [path, status, problem, name, reading.get(placeOf(path).title)?.info])]]);
+    if (state === drawnState && body.firstChild) { for (const update of live) update(); return; }
+    if (pressing) return;   // drawn as soon as the finger is up
+    drawnState = state;
+    live = [];
     edit.textContent = editing ? 'Done' : 'Edit';
     edit.hidden = !(tab === 'reading' ? inProgress : saved).length;
     const empty = (text) => make('p', { className: 'note', textContent: text });
     if (tab === 'reading') {
       body.replaceChildren(!inProgress.length ? empty('Titles you start reading appear here.')
-        : make('div', { className: 'grid' }, ...inProgress.map((item) => readingCard(item, editing && (() => removeTitle(item))))));
+        : make('div', { className: 'grid' }, ...inProgress.map((item) => readingCard(item, editing && (() => once(() => removeTitle(item)))))));
       return;
     }
     const titles = new Map();
@@ -150,12 +181,13 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
       const { title } = placeOf(chapter.path);
       titles.set(title, [...titles.get(title) || [], chapter]);
     }
-    const text = downloads.report();
+    const text = downloads.report(), message = make('p', { textContent: text });
+    live.push(() => setText(message, downloads.report()));
     const act = make('button', { type: 'button', className: 'plain', textContent: downloads.isRunning() ? 'Stop' : 'Try again' });
     act.addEventListener('click', () => (downloads.isRunning() ? downloads.stop() : downloads.retry()));
     const drop = make('button', { type: 'button', className: 'plain', textContent: 'Don’t save', hidden: downloads.isRunning() });
     drop.addEventListener('click', downloads.stop);
-    body.replaceChildren(...(text ? [make('div', { className: 'report' }, make('p', { textContent: text }), drop, act)] : []),
+    body.replaceChildren(...(text ? [make('div', { className: 'report' }, message, drop, act)] : []),
       ...(titles.size ? [...titles].map(savedTitle) : [empty('Nothing saved yet. Use Save while reading, or the save buttons in a title’s chapter list.')]));
   };
 
@@ -216,10 +248,9 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
       option(status ? 'Next 20 chapters' : 'This and the next 20', () => downloads.add([path], 20)),
       option('See downloads', () => open('saved')),
       ...(downloads.isRunning() ? [option('Stop saving', downloads.stop, 'danger')] : []),
-      ...(status === 'done' ? [option('Delete this chapter from the iPad', () => downloads.remove([path], `Deleted chapter ${numberOf(path)}`), 'danger')] : []));
+      ...(status === 'done' ? [option('Delete this chapter from the iPad', () => downloads.remove(path, `Deleted chapter ${numberOf(path)}`), 'danger')] : []));
     saveSheet.open();
   };
-  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   const syncChapterList = () => {
     if (!downloads.available) return;
     const links = [...document.querySelectorAll('.mchap-item a.mchap-row__primary')];

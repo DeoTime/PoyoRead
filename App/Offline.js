@@ -50,8 +50,11 @@
     }
   };
 
+  // Going on would leave out a chapter that isn't saved, so say so and leave it to the button.
+  const skips = data.next && data.following && data.following !== data.next;
   const nextButton = make('button', 'rpage-chap-ending__nav-btn', {
-    type: 'button', disabled: !data.next, textContent: data.next ? `Next · Ch. ${numberOf(data.next)}` : 'No later chapter is saved',
+    type: 'button', disabled: !data.next, textContent: skips ? `Ch. ${numberOf(data.following)} is not saved. Go to Ch. ${numberOf(data.next)}`
+      : data.next ? `Next · Ch. ${numberOf(data.next)}` : 'No later chapter is saved',
   });
   nextButton.addEventListener('click', () => location.assign(data.next));
   const ending = make('div', 'rpage-chap-ending', {}, make('div', 'rpage-chap-ending__nav', {}, nextButton));
@@ -67,7 +70,7 @@
   const show = (page, jump = false) => {
     current = Math.min(total + 1, Math.max(1, page));
     if (isStrip()) {
-      if (jump) pages[current - 1]?.scrollIntoView();
+      if (jump) (pages[current - 1] || ending).scrollIntoView();
     } else {
       const side = direction === 'rtl' ? -1 : 1;
       slides.forEach((slide, i) => {
@@ -145,6 +148,8 @@
       item.addEventListener('click', () => { if (isHere) closeModal(); else location.assign(path); });
       return make('li', '', {}, item);
     }))));
+  const goNext = control('Next chapter', () => location.assign(data.next), { disabled: !data.next });
+  if (skips) goNext.dataset.skips = 'true';
   const chapterList = control('Chapter list', openChapters, { className: 'rpage-floatctl__chap', textContent: `Ch.${number}` });
 
   root.append(main,
@@ -152,7 +157,7 @@
     make('div', 'rpage-floatctl', {},
       control('Manga page', () => location.assign('/')), chapterList,
       control('Previous chapter', () => location.assign(data.previous), { disabled: !data.previous }),
-      control('Next chapter', () => location.assign(data.next), { disabled: !data.next }),
+      goNext,
       control('Settings', openSettings)));
   layOut();
   document.body.append(root);

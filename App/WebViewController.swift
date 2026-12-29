@@ -4,6 +4,7 @@ import WebKit
 final class WebViewController: UIViewController {
     private let webView: WKWebView
     private let downloads: Downloads
+    private let webSearch = WebSearch()
     private let refresh = UIRefreshControl()
     private let notice = UIButton(configuration: .filled())
     private let errorLabel = UILabel()
@@ -39,10 +40,11 @@ final class WebViewController: UIViewController {
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        for name in ["comixProgress", "comixDownloads"] {
+        for name in ["comixProgress", "comixDownloads", "comixWebSearch"] {
             webView.configuration.userContentController.add(self, contentWorld: .defaultClient, name: name)
         }
         downloads.host = view
+        webSearch.host = view
         downloads.onChange = { [weak self] list in self?.showDownloads(list) }
         webView.isOpaque = false
         webView.backgroundColor = background
@@ -107,7 +109,7 @@ final class WebViewController: UIViewController {
     /// Picks up a new site address typed into the iPad's Settings app.
     @objc private func cameToForeground() {
         if Site.home != loadedHome { openPage(Site.home) }
-        downloads.resume()
+        downloads.comeBack()
     }
 
     private func showError(_ error: Error) {
@@ -315,10 +317,27 @@ extension WebViewController: WKScriptMessageHandler {
         let more: Int?
     }
 
+    /// What Search.js wants looked up on Google. The answer carries the same id.
+    private struct SearchRequest: Decodable {
+        let id: Int
+        let text: String
+    }
+
+    private func search(_ request: SearchRequest) {
+        Task {
+            let answer = await webSearch.find(request.text)
+            webView.evaluateJavaScript("globalThis.comixWebSearchDone?.(\(request.id), \(answer)); null", in: nil, in: .defaultClient)
+        }
+    }
+
     func userContentController(_ content: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
         if message.name == "comixProgress" {
             Site.progress = ReadingProgress.join(Site.progress, with: text)
+            return
+        }
+        if message.name == "comixWebSearch" {
+            if let request = try? JSONDecoder().decode(SearchRequest.self, from: Data(text.utf8)) { search(request) }
             return
         }
         guard let request = try? JSONDecoder().decode(DownloadRequest.self, from: Data(text.utf8)) else { return }

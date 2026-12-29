@@ -166,6 +166,7 @@ globalThis.comixUI = (() => {
   };
 
   // Says what was just removed and offers it back. Nothing is really removed until the offer ends.
+  // Removing more in the meantime adds to the offer, and Undo brings all of it back.
   const undo = (() => {
     const SECONDS = 7;
     const host = make('div', { className: 'cw-undo' });
@@ -179,25 +180,36 @@ globalThis.comixUI = (() => {
         border-radius: 16px; background: #e6ecee; color: #181d1f; font-size: 16px; line-height: 1.35; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
       .undo .plain { flex: none; color: #0b5563; }
       .undo button:focus-visible { outline-color: #0b5563; }` }), make('div', { className: 'undo' }, text, button));
-    let offered = null, timer = 0;
+    let offered = [], timer = 0;
+    const show = () => {
+      if (!offered.length) { clearTimeout(timer); host.remove(); return; }
+      text.textContent = offered.length === 1 ? offered[0].message : `${offered.length} removed`;
+      if (!host.isConnected) document.documentElement.append(host);
+    };
     const settle = (putBack) => {
-      if (!offered) return;
-      const { commit, restore } = offered;
-      offered = null;
-      clearTimeout(timer);
-      host.remove();
-      if (putBack) restore(); else commit();
+      const settled = offered;
+      offered = [];
+      show();
+      for (const { commit, restore } of settled) if (putBack) restore(); else commit();
     };
     button.addEventListener('click', () => settle(true));
+    // The app may be closed without another word once it is off screen.
     addEventListener('pagehide', () => settle(false));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) settle(false); });
     return {
-      settle,
+      // Returns a function that puts just this one back.
       offer(message, commit, restore) {
-        settle(false);
-        offered = { commit, restore };
-        text.textContent = message;
-        document.documentElement.append(host);
+        const one = { message, commit, restore };
+        offered.push(one);
+        show();
+        clearTimeout(timer);
         timer = setTimeout(() => settle(false), SECONDS * 1000);
+        return () => {
+          if (!offered.includes(one)) return;
+          offered = offered.filter((other) => other !== one);
+          show();
+          restore();
+        };
       },
     };
   })();

@@ -35,6 +35,7 @@
     smaller: () => siteButton(/^(shrink image|zoom out)$/i),
     larger: () => siteButton(/^(enlarge image|zoom in)$/i),
   };
+  const isPlaying = () => !!site.auto() && !/^start/i.test(site.auto().getAttribute('aria-label'));
   const segments = () => $$('.rpage-progress__seg');
   const currentPage = (all = segments()) => all.findIndex((el) => el.classList.contains('is-active')) + 1;
   const isStrip = () => !!$('.rpage-main--long-strip');
@@ -69,14 +70,20 @@
       return isHere && data.next_chapter_url ? new URL(data.next_chapter_url, location.href).pathname : undefined;
     } catch { return undefined; }
   };
+  // Copies are compared by time, so it must never go back, even if the iPad's clock does.
+  const laterThan = (known) => Math.max(Date.now(), (known?.at || 0) + 1);
+  let lastPlace = '';   // what this page saved last, so that only reading on puts a removed title back
   const saveProgress = (page, total) => {
     const { title, number } = placeOf(location.pathname);
     const known = progress[title], isSame = known?.path === location.pathname;
     const old = known?.chapters[number], next = nextPath() || (isSame ? known.next : undefined);
+    const place = [location.pathname, page, total, nextPath()].join();
+    if (place === lastPlace) return;
+    lastPlace = place;
     if (isSame && old?.[0] === page && old[1] === total && known.next === next) return;
     const finished = page >= total || !!old?.[2];
     progress[title] = {
-      ...known, at: Date.now(), path: location.pathname, next, chapters: { ...known?.chapters, [number]: [page, total, finished] },
+      ...known, at: laterThan(known), path: location.pathname, next, chapters: { ...known?.chapters, [number]: [page, total, finished] },
       info: infos[title] || known?.info,
     };
     keepProgress();
@@ -90,12 +97,16 @@
     all: () => Object.entries(progress).filter(([title, entry]) => entry.path && !leaving.has(title)).sort((a, b) => b[1].at - a[1].at),
     get: (title) => progress[title],
     remove(title, text, onChange) {
-      const at = Date.now();
+      const before = progress[title].at;
       leaving.add(title);
       ui.undo.offer(text, () => {
         leaving.delete(title);
         // Reading on in the meantime puts it back on the list.
-        if (progress[title]?.at < at) { progress[title] = { at, removedAt: at, chapters: {}, info: progress[title].info }; keepProgress(); }
+        if (progress[title]?.at === before) {
+          const at = laterThan(progress[title]);
+          progress[title] = { at, removedAt: at, chapters: {}, info: progress[title].info };
+          keepProgress();
+        }
         onChange();
       }, () => { leaving.delete(title); onChange(); });
       onChange();
@@ -200,7 +211,7 @@
       background: #62e6fa !important; color: #10191b !important; font-size: 26px !important; font-weight: 700 !important; }
     .rpage-chap-ending__nav-btn * { color: inherit !important; font: inherit !important; }
     .rpage-chap-ending__nav-btn:active { background: #3fcbe0 !important; }
-    .rpage-chap-ending__nav-btn:disabled { background: #2f383b !important; color: #b9c4c7 !important; opacity: 1 !important; }
+    .rpage-chap-ending__nav-btn:disabled { pointer-events: none !important; background: #2f383b !important; color: #b9c4c7 !important; opacity: 1 !important; }
     .rpage-chap-ending__nav-btn:disabled > * { display: none !important; }
     .rpage-chap-ending__nav-btn:disabled::after { content: "You're all caught up"; }
     html[data-offline] .rpage-chap-ending__nav-btn::after { content: none; }
@@ -314,6 +325,14 @@
   const host = make('div', { id: 'cw-controls' });
   host.attachShadow({ mode: 'open' }).append(make('style', { textContent: css }), browsing, top, bottom, toast);
 
+  const goPastEnd = () => {
+    const next = site.next();
+    // A second tap in a hurry should not skip a whole chapter. Nor should going on skip one that
+    // isn't saved (see Offline.js): that takes the button, which says so.
+    if (!next || next.disabled || next.dataset.skips || starting || Date.now() - leftAt < 1500) return;
+    leftAt = Date.now();
+    press('next')();
+  };
   const flip = globalThis.comixPageFlip({
     layer: host.shadowRoot,
     sendKey: (key) => {
@@ -321,13 +340,7 @@
         document.body.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true }));
       }
     },
-    onPastEnd: () => {
-      const next = site.next();
-      // A second tap in a hurry should not skip a whole chapter.
-      if (!next || next.disabled || starting || Date.now() - leftAt < 1500) return;
-      leftAt = Date.now();
-      press('next')();
-    },
+    onPastEnd: goPastEnd,
   });
 
   // ---- Flipping or scrolling ---------------------------------------------------------------
@@ -381,15 +394,20 @@
     return !found.length || found[Math.floor(found.length / 2)] <= TALLEST_PAGE;
   };
   // Until this is done the page on screen is not yet the one you were on, so nothing is saved.
-  let starting = false, leftAt = 0;
+  // If going back to that page failed, saving starts again once you turn a page (unmoved is where it opened).
+  let starting = false, leftAt = 0, unmoved = 0;
   const startChapter = async () => {
     const path = location.pathname;
     const isCurrent = () => location.pathname === path && !!reader();
+    const loaded = () => !isCurrent() || segments().length;
     starting = true;
+    unmoved = 0;
     try {
-      const all = await waitFor(() => (segments().length > 1 ? segments() : null), 8000);
+      if (!await waitFor(loaded, 8000)) {
+        showBars(true);   // slow or broken, so offer the way out while waiting on
+        await waitFor(loaded, Infinity);
+      }
       if (!isCurrent()) return;
-      if (!all) return showBars(true);   // nothing to read, so offer the way out
       if (location.hash === FIND_NEXT) {
         history.replaceState(history.state, '', path);
         const next = await waitFor(() => site.next(), 3000);
@@ -403,10 +421,11 @@
       if (wanted === 'scroll' && !isStrip()) await setMode('scroll');
       if (wanted === 'flip' && isStrip() && await looksLikePages() && isCurrent()) await setMode('flip');
       const { title, number } = placeOf(path);
-      const page = progress[title]?.chapters[number]?.[0];
-      if (page > 1 && page < all.length && isCurrent()) {
+      const page = progress[title]?.chapters[number]?.[0], total = segments().length;
+      // The chapter you were in reopens where you left it, even at its end. Other finished ones start again.
+      if (page > 1 && (page < total || (page === total && progress[title].path === path)) && isCurrent()) {
         segments()[page - 1]?.click();
-        await waitFor(() => currentPage() === page, 2500);
+        if (!await waitFor(() => currentPage() === page, 2500)) unmoved = currentPage();
       }
     } finally {
       if (location.pathname === path) starting = false;
@@ -453,6 +472,7 @@
 
     if (chapterPath !== location.pathname) {
       chapterPath = location.pathname;
+      lastPlace = '';
       // The art comes first. Only the very first chapter opens with the bars, along with the hint.
       barsShown = !store.get(localStorage, HINT);
       flip.cancel();
@@ -486,16 +506,17 @@
     flipButton.classList.toggle('on', !isStrip());
     flipButton.setAttribute('aria-pressed', String(!isStrip()));
     controls.stretch.classList.toggle('on', site.stretch()?.getAttribute('aria-pressed') === 'true');
-    const isPlaying = !!site.auto() && !/^start/i.test(site.auto().getAttribute('aria-label'));
-    setButton(controls.auto, isPlaying ? 'pause' : 'play', isPlaying ? 'Pause' : 'Auto');
-    controls.auto.classList.toggle('on', isPlaying);
+    const playing = isPlaying();
+    setButton(controls.auto, playing ? 'pause' : 'play', playing ? 'Pause' : 'Auto');
+    controls.auto.classList.toggle('on', playing);
 
     const all = segments();
     pages.hidden = all.length < 2;
     if (!all.length) return;
     const page = currentPage(all);
     if (!page) return;
-    if (!starting) saveProgress(page, all.length);
+    if (page !== unmoved) unmoved = 0;
+    if (!starting && !unmoved) saveProgress(page, all.length);
     slider.max = all.length;
     slider.dir = reader().classList.contains('rpage--rtl') ? 'rtl' : 'ltr';
     if (!dragging) {
@@ -529,6 +550,7 @@
   const turn = (direction) => {
     const main = $('.rpage-main');
     if (isStrip()) {
+      if (direction > 0 && main.scrollTop + main.clientHeight >= main.scrollHeight - 4) return goPastEnd();
       const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
       main.scrollBy({ top: direction * main.clientHeight * SCROLL_STEP, behavior });
     } else {
@@ -583,12 +605,13 @@
     search.open();
   }, true);
 
-  // Reading on by scrolling puts the bars away, however slowly it is done.
+  // Reading on by scrolling puts the bars away, however slowly it is done. Auto scrolling doesn't,
+  // because the bars are then up to reach Pause.
   let scrolledFrom = 0;
   addEventListener('scroll', (event) => {
     const el = event.target;
     if (!(el instanceof Element) || !el.classList.contains('rpage-main')) return;
-    if (!barsShown || el.scrollTop < scrolledFrom) scrolledFrom = el.scrollTop;
+    if (!barsShown || el.scrollTop < scrolledFrom || isPlaying()) scrolledFrom = el.scrollTop;
     else if (el.scrollTop - scrolledFrom > 24 && !dragging) barsShown = false;
     syncSoon();
   }, { capture: true, passive: true });

@@ -46,6 +46,9 @@ final class Downloads: NSObject {
     private var worker: WKWebView?
     private var search: CheckedContinuation<FoundPages, Error>?
     private var searchPath = ""
+    /// Tells the answers and failures of this search from those of one that was given up.
+    private var searchNumber = 0
+    private var searchPage: WKNavigation?
     /// How many chapters this run has dealt with, for "Saving 7 of 21".
     private var finished = 0
 
@@ -93,17 +96,29 @@ final class Downloads: NSObject {
     }
 
     func add(_ paths: [String], more: Int = 0) {
-        for path in paths where Self.location(of: path) != nil {
-            if let index = chapters.firstIndex(where: { $0.path == path }) {
-                chapters[index].more = max(chapters[index].more, more)
-                chapters[index].problem = nil
-                if chapters[index].status == .failed { chapters[index].status = .waiting }
-            } else {
-                chapters.append(SavedChapter(path: path, more: more))
-            }
-        }
+        for path in paths { want(path, more: more) }
         changed()
         run()
+    }
+
+    /// Chapters already on the list whose next one is known pass the rest straight on, so none is counted twice.
+    private func want(_ first: String, more wanted: Int) {
+        var path = first
+        var more = wanted
+        while Self.location(of: path) != nil {
+            guard let index = chapters.firstIndex(where: { $0.path == path }) else {
+                chapters.append(SavedChapter(path: path, more: more))
+                return
+            }
+            chapters[index].problem = nil
+            if chapters[index].status == .failed { chapters[index].status = .waiting }
+            guard more > 0, let next = chapters[index].next else {
+                chapters[index].more = max(chapters[index].more, more)
+                return
+            }
+            path = next
+            more -= 1
+        }
     }
 
     func remove(_ paths: [String]) {
@@ -133,6 +148,17 @@ final class Downloads: NSObject {
         }
         changed()
         run()
+    }
+
+    /// iPadOS pauses the app when it leaves the screen. A chapter that was being looked up may be stuck, so open it again.
+    func comeBack() {
+        if search != nil {
+            if let index = chapters.firstIndex(where: { $0.path == searchPath && $0.status == .saving }) {
+                chapters[index].status = .waiting
+            }
+            endSearch(.failure(CancellationError()))
+        }
+        resume()
     }
 
     private func changed() {
@@ -209,16 +235,18 @@ final class Downloads: NSObject {
                 if let problem = found.problem { throw SaveProblem(text: problem) }
                 try await save(found, of: path, in: target)
             }
-        } catch is CancellationError {
-            // It was deleted while it was being saved. If it has been added again since, it waits its turn.
         } catch {
-            update(path) {
-                $0.status = $0.isComplete ? .done : .failed
-                $0.problem = Self.reason(for: error)
+            // Deleted while it was being saved. If it is waiting, it was added again or has to be opened again.
+            let wasGivenUp = error is CancellationError || !chapters.contains { $0.path == path && $0.status != .waiting }
+            if !wasGivenUp {
+                update(path) {
+                    $0.status = $0.isComplete ? .done : .failed
+                    $0.problem = Self.reason(for: error)
+                }
+                canGoOn = !Self.stopsEverything(error)
             }
-            canGoOn = !Self.stopsEverything(error)
         }
-        if !isSaved { finished += 1 }
+        if !isSaved, !chapters.contains(where: { $0.path == path && $0.status == .waiting }) { finished += 1 }
         if !chapters.contains(where: { $0.path == path }) { deleteFiles(of: path) }
         return canGoOn
     }
@@ -312,7 +340,7 @@ final class Downloads: NSObject {
                 try data.write(to: file, options: .atomic)
                 return data.count
             } catch {
-                if attempt == 3 { throw error }
+                if attempt == 3 || error is CocoaError { throw error }   // trying again won't help a file that can't be written
                 attempt += 1
                 try await Task.sleep(nanoseconds: 1_500_000_000)
             }
@@ -337,6 +365,7 @@ final class Downloads: NSObject {
             let url: URL
             let shape: String
         }
+        let id: Int
         let path: String
         let problem: String?
         let name: String?
@@ -353,10 +382,11 @@ final class Downloads: NSObject {
         let webView = worker ?? makeWorker()
         worker = webView
         let wantsNext = chapters.contains { $0.path == path && $0.more > 0 }
+        searchNumber += 1
         let content = webView.configuration.userContentController
         content.removeAllUserScripts()
         content.addUserScript(WKUserScript(
-            source: "globalThis.comixSearchFor = { pages: \(!isSaved), next: \(wantsNext) };\n" + script,
+            source: "globalThis.comixSearchFor = { id: \(searchNumber), pages: \(!isSaved), next: \(wantsNext) };\n" + script,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
         let timeout = Task { [weak self] in
@@ -370,7 +400,7 @@ final class Downloads: NSObject {
         searchPath = path
         return try await withCheckedThrowingContinuation { continuation in
             search = continuation
-            webView.load(URLRequest(url: address))
+            searchPage = webView.load(URLRequest(url: address))
         }
     }
 
@@ -399,7 +429,7 @@ extension Downloads: WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ content: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let text = message.body as? String,
               let found = try? JSONDecoder().decode(FoundPages.self, from: Data(text.utf8)),
-              found.path == searchPath else { return }
+              found.id == searchNumber else { return }
         endSearch(.success(found))
     }
 
@@ -411,6 +441,7 @@ extension Downloads: WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard navigation === searchPage else { return }
         endSearch(.failure(error))
     }
 

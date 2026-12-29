@@ -1,9 +1,78 @@
-// A search screen that replaces the site's. It loads the site's own results page out of sight,
-// reads the results from it and shows them as large covers, updating as you type.
+// A search screen that replaces the site's. What you type goes to Google, limited to the site, because
+// Google understands typos and descriptions. The titles it finds get their cover and details from the site.
+// AniList knows titles under their other names. The site's own search fills in what is left, and lists
+// titles when nothing is typed or another order is chosen.
 globalThis.comixSearch = ({ ui, store, go }) => {
   const { make, icon, sheet, card, chips } = ui;
   const RECENT = 'comixwrap.recentSearches', SITE_FILTERS = 'list.filters.v2';
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const plain = (text) => text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+  // ---- Asking Google -----------------------------------------------------------------------
+  // The app opens Google's results page out of sight (see WebSearch.swift and GoogleResults.js).
+  const port = globalThis.webkit?.messageHandlers?.comixWebSearch;
+  const waiting = new Map(), googled = new Map();
+  let requests = 0;
+  globalThis.comixWebSearchDone = (id, answer) => { waiting.get(id)?.(answer); waiting.delete(id); };
+  const google = async (text) => {
+    if (googled.has(text)) return googled.get(text);
+    if (!port) return { problem: 'failed' };
+    const id = ++requests;
+    const answer = await new Promise((done) => {
+      waiting.set(id, done);
+      setTimeout(() => globalThis.comixWebSearchDone(id, { problem: 'failed' }), 15000);
+      port.postMessage(JSON.stringify({ id, text }));
+    });
+    if (!answer.problem) googled.set(text, answer);
+    return answer;
+  };
+
+  // A title's own page has everything a result shows, and which ratings the site shows this reader.
+  const titles = new Map();
+  const readTitle = async (code) => {
+    if (titles.has(code)) return titles.get(code);
+    const response = await fetch(`/title/${code}`);
+    if (!response.ok) return null;
+    const data = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('initial-data');
+    const { queries } = JSON.parse(data.textContent);
+    const info = Object.values(queries).find((item) => item?.poster && item.url);
+    if (!info) return null;
+    const ratings = Object.keys(queries).map((key) => key.match(/"content_rating":(\[[^\]]*\])/)?.[1]).find(Boolean);
+    const allowed = ratings ? JSON.parse(ratings) : ['safe', 'suggestive'];
+    const item = {
+      path: info.url, title: info.title, type: info.type || '', year: info.year, status: info.status, chapter: info.latestChapter,
+      rating: info.ratedScore, cover: info.poster.medium || info.poster.large, genres: (info.genres || []).map(({ id }) => String(id)),
+      names: [info.title, ...info.altTitles || []].map(plain), isShown: !info.contentRating || allowed.includes(info.contentRating),
+    };
+    titles.set(code, item);
+    return item;
+  };
+  const fits = (item) => item.isShown && (!filters.type || item.type === filters.type)
+    && (!filters.status || item.status === filters.status) && (!filters.genre || item.genres.includes(filters.genre));
+
+  // The titles Google found, and the names of titles it only found chapters of.
+  const askGoogle = async (text) => {
+    const { found = [], problem } = await google(text);
+    const codes = [...new Set(found.map(({ code }) => code).filter(Boolean))].slice(0, 12);
+    const items = (await Promise.all(codes.map((code) => readTitle(code).catch(() => null)))).filter(Boolean);
+    const known = new Set(items.flatMap(({ names }) => names)), wanted = plain(text);
+    return {
+      problem, items: [...items.filter(({ names }) => names.includes(wanted)), ...items.filter(({ names }) => !names.includes(wanted))],
+      names: [...new Set(found.filter(({ code }) => !code).map(({ name }) => name))].filter((name) => name && !known.has(plain(name))),
+    };
+  };
+  // What a title is called in English and in romaji, for a name in any language. Best match first.
+  const otherNames = async (text) => {
+    const query = 'query($text:String){Page(perPage:4){media(search:$text,type:MANGA,sort:SEARCH_MATCH){title{english romaji}}}}';
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 5000);
+    try {
+      const response = await fetch('https://graphql.anilist.co', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables: { text } }),
+        signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer',
+      });
+      return (await response.json()).data.Page.media.map(({ title }) => [title.english, title.romaji].filter(Boolean).map((name) => name.trim()));
+    } catch { return []; } finally { clearTimeout(timer); }
+  };
 
   // ---- Asking the site ---------------------------------------------------------------------
   let frame = null, queue = Promise.resolve();
@@ -52,7 +121,7 @@ globalThis.comixSearch = ({ ui, store, go }) => {
       const page = frame?.isConnected && frame.contentWindow, old = page ? signature(listed()) : null;
       let rows = null;
       if (old !== null) {
-        page.history.pushState({}, '', address);
+        page.history.replaceState({}, '', address);   // a new entry would be one more press of Back
         page.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
         rows = await newRows(old);
       }
@@ -93,18 +162,17 @@ globalThis.comixSearch = ({ ui, store, go }) => {
   };
 
   // Titles that really contain what was typed come first. The rest keep the site's order.
-  const plain = (text) => text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const NO_MATCH = 5;
+  const score = (title, query) => {
+    const wanted = plain(query), name = plain(title);
+    if (name === wanted) return 0;
+    if (name.startsWith(`${wanted} `)) return 1;
+    if (` ${name} `.includes(` ${wanted} `)) return 2;
+    if (name.includes(wanted)) return 3;
+    return wanted.split(' ').every((word) => name.includes(word)) ? 4 : NO_MATCH;
+  };
   const rank = (items, query) => {
-    const wanted = plain(query), words = wanted.split(' ');
-    const score = ({ title }) => {
-      const name = plain(title);
-      if (name === wanted) return 0;
-      if (name.startsWith(`${wanted} `)) return 1;
-      if (` ${name} `.includes(` ${wanted} `)) return 2;
-      if (name.includes(wanted)) return 3;
-      return words.every((word) => name.includes(word)) ? 4 : 5;
-    };
-    return items.map((item, i) => [score(item), i, item]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , item]) => item);
+    return items.map((item, i) => [score(item.title, query), i, item]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , item]) => item);
   };
   // When nothing matches: the longest word on its own, or the word without its ending.
   const looser = (query) => {
@@ -171,38 +239,89 @@ globalThis.comixSearch = ({ ui, store, go }) => {
   retry.style.marginTop = '16px';
   retry.addEventListener('click', () => search());
   note.after(retry);
+  const retryMore = make('button', { type: 'button', className: 'chip', textContent: 'Could not load more. Try again', hidden: true });
+  retryMore.style.margin = '24px auto';
+  retryMore.addEventListener('click', () => loadMore());
+  results.after(retryMore);
   let searches = 0;
   const fresh = (items) => items.filter(({ path }) => !seen.has(path) && seen.add(path));
   async function search() {
     showRecent();
     const mine = ++searches, typed = filters.q, wanted = JSON.stringify(filters);
-    retry.hidden = true;
+    const isOld = () => mine !== searches;   // something newer was typed
+    retry.hidden = retryMore.hidden = true;
     results.classList.add('stale');
     note.textContent = typed ? 'Searching…' : 'Loading popular titles…';
     loading = true;
+    shown = null;
+    more = false;
+    const start = () => {
+      seen = new Set();
+      results.replaceChildren();
+      results.classList.remove('stale');
+      note.textContent = '';
+      screen.body.scrollTop = 0;
+    };
     try {
       asked = typed;
+      let isGoogleOut = false, isFiltered = false;
+      // Google can't list the whole site in another order, so that stays with the site.
+      if (typed && !filters.sort && navigator.onLine !== false) {
+        const [{ items: found, names, problem }, others] = await Promise.all([askGoogle(typed), otherNames(typed)]);
+        if (isOld()) return;
+        isGoogleOut = !!problem;
+        isFiltered = found.length > 0;
+        let any = false;
+        const add = (items) => {
+          if (!items.length) return;
+          if (!any) start();
+          any = true;
+          show(fresh(items));
+        };
+        // Finds a title by name on the site. Google cuts long names off with dots.
+        const addNamed = async (name) => {
+          const isCut = /(?:\.{3}|…)$/.test(name), wantedName = plain(name);
+          const items = await lookUp({ ...filters, q: name.replace(/\s*(?:\.{3}|…)$/, '') }, 1).catch(() => []);
+          if (!items || isOld()) return false;
+          add(items.filter(({ title }) => (isCut ? plain(title).startsWith(wantedName) : plain(title) === wantedName)).slice(0, 2));
+          return true;
+        };
+        // What was typed may be another name for a title. Then that title comes first.
+        const isExact = found.some((item) => item.names.includes(plain(typed)));
+        const same = isExact ? null : others.find((all) => all.some((name) => plain(name) === plain(typed)));
+        for (const name of same || []) if (!any && !await addNamed(name)) return;
+        add(found.filter(fits));
+        const more = [...names, ...(found.length + names.length < 3 ? others.flat() : [])];
+        for (const name of [...new Map(more.map((text) => [plain(text), text])).values()].slice(0, 4)) if (!await addNamed(name)) return;
+        if (any) {
+          // The site's own matches go below, but only those that really have the words in their name.
+          const items = await lookUp(filters, 1).catch(() => []);
+          if (!items || isOld()) return;
+          add(rank(items.filter(({ title }) => score(title, typed) < NO_MATCH), typed));
+          shown = wanted;
+          return;
+        }
+      }
       let items = await lookUp(filters, 1);
       if (items && !items.length && looser(typed || '')) {
         asked = looser(typed);
         items = await lookUp({ ...filters, q: asked }, 1);
       }
-      if (!items || mine !== searches) return;   // something newer was typed
+      if (!items || isOld()) return;
       page = 1;
       shown = wanted;
       more = items.length >= 20;
-      seen = new Set();
-      results.replaceChildren();
+      start();
       show(fresh(typed && !filters.sort ? rank(items, asked) : items));
       note.textContent = !items.length ? `Nothing found${typed ? ` for “${typed}”` : ''}. Try fewer words or filters.`
-        : asked !== typed ? `Nothing matches “${typed}” exactly. Showing “${asked}”.` : typed ? '' : 'Popular titles';
-      screen.body.scrollTop = 0;
+        : asked !== typed ? `Nothing matches “${typed}” exactly. Showing “${asked}”.` : !typed ? 'Popular titles'
+        : filters.sort ? '' : isGoogleOut ? 'Google isn’t answering, so these come from the site’s own search.'
+        : isFiltered ? 'The closest titles don’t fit these filters, so these come from the site’s own search.'
+        : 'Google found nothing, so these come from the site’s own search.';
     } catch {
-      if (mine !== searches) return;
+      if (isOld()) return;
       // Leaving the last results up would make them look like the answer to this search.
       results.replaceChildren();
-      shown = null;
-      more = false;
       retry.hidden = false;
       note.textContent = 'The search did not finish. Check your connection.';
     } finally {
@@ -215,6 +334,7 @@ globalThis.comixSearch = ({ ui, store, go }) => {
   const loadMore = async () => {
     if (loading || !more) return;
     loading = true;
+    retryMore.hidden = true;
     const mine = searches;
     try {
       const items = await lookUp({ ...filters, q: asked }, page + 1);
@@ -222,10 +342,10 @@ globalThis.comixSearch = ({ ui, store, go }) => {
       page += 1;
       more = items.length >= 20;
       show(fresh(items));
-    } catch { if (mine === searches) more = false; } finally { if (mine === searches) loading = false; }
+    } catch { if (mine === searches) retryMore.hidden = false; } finally { if (mine === searches) loading = false; }
   };
   screen.body.addEventListener('scroll', () => {
-    if (screen.body.scrollTop + screen.body.clientHeight * 2 > screen.body.scrollHeight) loadMore();
+    if (retryMore.hidden && screen.body.scrollTop + screen.body.clientHeight * 2 > screen.body.scrollHeight) loadMore();
   }, { passive: true });
 
   let typing = 0;
@@ -234,10 +354,12 @@ globalThis.comixSearch = ({ ui, store, go }) => {
     filters.q = input.value.trim();
     // What is on screen no longer answers what is typed.
     searches++;
-    retry.hidden = true;
+    retry.hidden = retryMore.hidden = true;
     results.classList.add('stale');
-    note.textContent = filters.q.length === 1 ? 'Keep typing, or press Return.' : 'Searching…';
-    if (filters.q.length !== 1) typing = setTimeout(search, 350);
+    // Google is asked once you pause, not for every letter, or it would soon stop answering.
+    const isShort = filters.q && filters.q.length < (/^[\x20-\x7e]+$/.test(filters.q) ? 3 : 2);
+    note.textContent = isShort ? 'Keep typing, or press Return.' : 'Searching…';
+    if (!isShort) typing = setTimeout(search, filters.q ? 700 : 0);
   });
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
