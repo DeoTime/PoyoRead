@@ -38,6 +38,12 @@ final class WebSearch: NSObject {
             source: "globalThis.comixGoogle = { site: \"\(site)\", id: \(number) };\n" + script,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
+        let current = number
+        let timeout = Task { [weak self] in
+            try await Task.sleep(nanoseconds: 15_000_000_000)
+            if self?.number == current { self?.finish(Self.failed) }
+        }
+        defer { timeout.cancel() }
         return await withCheckedContinuation { continuation in
             waiting = continuation
             webView.load(URLRequest(url: url, timeoutInterval: 10))
@@ -85,6 +91,10 @@ extension WebSearch: WKScriptMessageHandler, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // Stopping one search to start the next also ends up here.
+        if (error as? URLError)?.code != .cancelled { finish(Self.failed) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if (error as? URLError)?.code != .cancelled { finish(Self.failed) }
     }
 

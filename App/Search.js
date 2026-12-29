@@ -12,7 +12,7 @@ globalThis.comixSearch = ({ ui, store, go }) => {
   // The app opens Google's results page out of sight (see WebSearch.swift and GoogleResults.js).
   const port = globalThis.webkit?.messageHandlers?.comixWebSearch;
   const waiting = new Map(), googled = new Map();
-  let requests = 0;
+  let requests = Date.now();   // so that a late answer for the page before this one matches nothing here
   globalThis.comixWebSearchDone = (id, answer) => { waiting.get(id)?.(answer); waiting.delete(id); };
   const google = async (text) => {
     if (googled.has(text)) return googled.get(text);
@@ -31,7 +31,8 @@ globalThis.comixSearch = ({ ui, store, go }) => {
   const titles = new Map();
   const readTitle = async (code) => {
     if (titles.has(code)) return titles.get(code);
-    const response = await fetch(`/title/${code}`);
+    // One slow page should not hold up the other titles.
+    const response = await fetch(`/title/${code}`, { signal: AbortSignal.timeout(7000) });
     if (!response.ok) return null;
     const data = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('initial-data');
     const { queries } = JSON.parse(data.textContent);
@@ -278,10 +279,16 @@ globalThis.comixSearch = ({ ui, store, go }) => {
           any = true;
           show(fresh(items));
         };
+        // Each lookup waits a long time for a site that is down, so the first failure is also the last.
+        let isSiteDown = false;
+        const tryLookUp = async (wanted) => {
+          if (isSiteDown) return [];
+          try { return await lookUp(wanted, 1); } catch { isSiteDown = true; return []; }
+        };
         // Finds a title by name on the site. Google cuts long names off with dots.
         const addNamed = async (name) => {
           const isCut = /(?:\.{3}|…)$/.test(name), wantedName = plain(name);
-          const items = await lookUp({ ...filters, q: name.replace(/\s*(?:\.{3}|…)$/, '') }, 1).catch(() => []);
+          const items = await tryLookUp({ ...filters, q: name.replace(/\s*(?:\.{3}|…)$/, '') });
           if (!items || isOld()) return false;
           add(items.filter(({ title }) => (isCut ? plain(title).startsWith(wantedName) : plain(title) === wantedName)).slice(0, 2));
           return true;
@@ -295,12 +302,13 @@ globalThis.comixSearch = ({ ui, store, go }) => {
         for (const name of [...new Map(more.map((text) => [plain(text), text])).values()].slice(0, 4)) if (!await addNamed(name)) return;
         if (any) {
           // The site's own matches go below, but only those that really have the words in their name.
-          const items = await lookUp(filters, 1).catch(() => []);
+          const items = await tryLookUp(filters);
           if (!items || isOld()) return;
           add(rank(items.filter(({ title }) => score(title, typed) < NO_MATCH), typed));
-          shown = wanted;
+          if (!isSiteDown) shown = wanted;   // otherwise opening the screen again completes the list
           return;
         }
+        if (isSiteDown) throw new Error('The site did not answer');
       }
       let items = await lookUp(filters, 1);
       if (items && !items.length && looser(typed || '')) {
@@ -354,6 +362,7 @@ globalThis.comixSearch = ({ ui, store, go }) => {
     filters.q = input.value.trim();
     // What is on screen no longer answers what is typed.
     searches++;
+    more = false;
     retry.hidden = retryMore.hidden = true;
     results.classList.add('stale');
     // Google is asked once you pause, not for every letter, or it would soon stop answering.
