@@ -15,6 +15,7 @@ final class WebViewController: UIViewController {
     private var urlObservation: NSKeyValueObservation?
     private var noticeTimer: Timer?
     private var noticeURL: URL?
+    private var isCheckingForUpdate = false
 
     init() {
         let configuration = WKWebViewConfiguration()
@@ -60,6 +61,7 @@ final class WebViewController: UIViewController {
             name: UIApplication.willEnterForegroundNotification, object: nil
         )
         openPage(Site.lastPage ?? Site.home)
+        checkForUpdate()
     }
 
     // MARK: Loading
@@ -76,9 +78,10 @@ final class WebViewController: UIViewController {
         if webView.url == nil { openPage(requestedURL ?? Site.home) } else { webView.reload() }
     }
 
-    /// Picks up a new site address typed into the iPad's Settings app.
     @objc private func cameToForeground() {
+        // Picks up a new site address typed into the iPad's Settings app.
         if Site.home != loadedHome { openPage(Site.home) }
+        checkForUpdate()
     }
 
     private func showError(_ error: Error) {
@@ -115,6 +118,12 @@ final class WebViewController: UIViewController {
     /// The home address forwarded to a different site, so ask before following it.
     private func offerNewHome(_ url: URL) {
         guard let newHome = Site.parse(url.absoluteString), let host = newHome.host else { return }
+        // Another message, such as an update offer, is already up. "Try again" brings this question back.
+        guard presentedViewController == nil else {
+            errorLabel.text = "The site now points to \(host)."
+            errorView.isHidden = false
+            return
+        }
         let alert = UIAlertController(
             title: "The site now points to \(host)",
             message: "Only switch if you trust this address.",
@@ -135,6 +144,46 @@ final class WebViewController: UIViewController {
         guard presentedViewController == nil else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: Updates
+
+    private func checkForUpdate() {
+        guard !isCheckingForUpdate, Updater.isCheckDue else { return }
+        isCheckingForUpdate = true
+        Task {
+            defer { isCheckingForUpdate = false }
+            do {
+                if let update = try await Updater.findUpdate() {
+                    offer(update)
+                } else {
+                    Updater.waitBeforeNextCheck(hours: 1)
+                }
+            } catch {
+                // Probably offline. The app checks again the next time it opens.
+            }
+        }
+    }
+
+    private func offer(_ update: Updater.Update) {
+        guard presentedViewController == nil, view.window != nil else { return }
+        Updater.waitBeforeNextCheck(hours: 1)
+        let appFolder = Bundle.main.bundleURL.lastPathComponent
+        let alert = UIAlertController(
+            title: "Version \(update.version) is available",
+            message: Updater.isInLiveContainer
+                ? "LiveContainer restarts to install it. Tap OK when it asks to open a web page, "
+                    + "then pick \(appFolder) to replace this version. You stay signed in."
+                : "Download it from the release page.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Later", style: .cancel) { _ in Updater.waitBeforeNextCheck(hours: 24) })
+        alert.addAction(UIAlertAction(title: "Update", style: .default) { _ in
+            Task {
+                if await !UIApplication.shared.open(update.link) { await UIApplication.shared.open(update.page) }
+            }
+        })
         present(alert, animated: true)
     }
 
