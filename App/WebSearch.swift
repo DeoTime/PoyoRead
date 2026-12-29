@@ -24,7 +24,8 @@ final class WebSearch: NSObject {
         let site = Self.site
         address?.queryItems = [URLQueryItem(name: "q", value: "site:\(site) \(text)"), URLQueryItem(name: "hl", value: "en")]
         // A plus sign would otherwise be read as a space.
-        address?.percentEncodedQuery = address?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = address?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        address?.percentEncodedQuery = query
         guard let url = address?.url, let script = PageScript.file("GoogleResults") else { return Self.failed }
 
         number += 1
