@@ -1,5 +1,6 @@
 ## Latest changes
 
+- The app is now called PoyoRead and has a new icon. Updating keeps your sign-in, library and downloads.
 - Pages can now be made smaller than the screen when turning pages. Pinch in, or tap **Smaller**. The size is remembered.
 - Search no longer gets stuck when the site is down or one of its pages is slow.
 - Search no longer mixes in results or errors from an earlier search.
@@ -18,4 +19,4 @@
 - This version has been tested in a desktop browser, but not yet on an iPad.
 - Google may refuse searches from inside an app. If it does, the site's own search takes over.
 
-Open `ComixWrap.ipa` in LiveContainer to install it. The README has the steps.
+Open `PoyoRead.ipa` in LiveContainer to install it. The README has the steps.

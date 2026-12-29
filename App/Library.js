@@ -44,7 +44,7 @@ globalThis.comixDownloads = ({ ui, onChange }) => {
       const left = list.reduce((sum, { status, more }) => sum + more + (status === 'done' ? 0 : 1), 0);
       const stuck = list.reduce((sum, { status, more, problem }) => sum + (problem ? more : 0) + (status === 'failed' ? 1 : 0), 0);
       if (run.isRunning && left > stuck) {
-        return `Saving ${run.finished + 1} of ${run.finished + left - stuck}. Keep ComixWrap open until it’s done.`;
+        return `Saving ${run.finished + 1} of ${run.finished + left - stuck}. Keep PoyoRead open until it’s done.`;
       }
       if (!left) return '';
       const problem = list.findLast((chapter) => chapter.problem)?.problem;
@@ -242,7 +242,7 @@ globalThis.comixLibrary = ({ ui, reading, placeOf, titleInfo, go, downloads }) =
     const status = downloads.get(path)?.status;
     if (status === 'failed') return downloads.add([path]);   // the button says Try again
     saveSheet.body.replaceChildren(
-      make('p', { className: 'note', textContent: downloads.report() || 'Saving runs while ComixWrap is open.' }),
+      make('p', { className: 'note', textContent: downloads.report() || 'Saving runs while PoyoRead is open.' }),
       ...(status ? [] : [option('This chapter', () => downloads.add([path]))]),
       option(status ? 'Next 5 chapters' : 'This and the next 5', () => downloads.add([path], 5)),
       option(status ? 'Next 20 chapters' : 'This and the next 20', () => downloads.add([path], 20)),

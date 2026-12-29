@@ -43,11 +43,11 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$VERSION"
           mkdir Payload
           cp -R "$app" Payload/
-          zip -qry ComixWrap.ipa Payload
+          zip -qry PoyoRead.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: ComixWrap
-          path: ComixWrap.ipa
+          name: PoyoRead
+          path: PoyoRead.ipa
           if-no-files-found: error
 
   release:
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: ComixWrap
+          name: PoyoRead
       # LiveContainer reads this file to find the IPA when the app asks it to install an update.
       - name: Write the install manifest
         run: |
@@ -83,7 +83,7 @@ jobs:
                     <key>kind</key>
                     <string>software-package</string>
                     <key>url</key>
-                    <string>$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG/ComixWrap.ipa</string>
+                    <string>$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG/PoyoRead.ipa</string>
                   </dict>
                 </array>
                 <key>metadata</key>
@@ -95,7 +95,7 @@ jobs:
                   <key>kind</key>
                   <string>software</string>
                   <key>title</key>
-                  <string>Comix</string>
+                  <string>PoyoRead</string>
                 </dict>
               </dict>
             </array>
@@ -105,8 +105,8 @@ jobs:
       - name: Publish the release
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ComixWrap.ipa manifest.plist --clobber
+            gh release upload "$TAG" PoyoRead.ipa manifest.plist --clobber
           else
-            gh release create "$TAG" ComixWrap.ipa manifest.plist \
-              --target "$GITHUB_SHA" --title "Comix $VERSION" --notes-file RELEASE_NOTES.md
+            gh release create "$TAG" PoyoRead.ipa manifest.plist \
+              --target "$GITHUB_SHA" --title "PoyoRead $VERSION" --notes-file RELEASE_NOTES.md
           fi

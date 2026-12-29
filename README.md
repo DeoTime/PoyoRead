@@ -1,4 +1,4 @@
-# ComixWrap
+# PoyoRead
 
 A small iPad and iPhone app (iOS/iPadOS 16 or later) that shows comix.li full screen. It is an unofficial wrapper for personal use, not made by the site.
 
@@ -62,13 +62,13 @@ The site's ads, share buttons, comments and reviews are hidden.
 
 ## Get the IPA
 
-Download `ComixWrap.ipa` from the [latest release](https://github.com/DeoTime/comix-wrapper/releases/latest).
+Download `PoyoRead.ipa` from the [latest release](https://github.com/DeoTime/comix-wrapper/releases/latest).
 
 GitHub builds the app on a Mac and publishes a release after every push to `master`, unless only this README changed. The release text comes from `RELEASE_NOTES.md`. Pushes to other branches are built but not released. Their IPA is under Artifacts in the **Actions** tab.
 
 ## Install it in LiveContainer
 
-1. Save `ComixWrap.ipa` to the Files app on your iPad.
+1. Save `PoyoRead.ipa` to the Files app on your iPad.
 2. In LiveContainer, tap **+** and choose the file.
 3. Tap the app to run it.
 
