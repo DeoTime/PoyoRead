@@ -1,3 +1,8 @@
+## Latest fixes
+
+- Search no longer gets stuck when the site is down or one of its pages is slow.
+- Search no longer mixes in results or errors from an earlier search.
+
 ## New in 1.1
 
 - **Tablet controls:** a bar for browsing, and reader bars that stay out of the way until you tap the middle.
