@@ -227,7 +227,7 @@ globalThis.comixPageFlip = ({ layer, sendKey, onPastEnd }) => {
 
   const onDown = (event, canStart) => {
     if (touch) {
-      // A second finger means a pinch, which belongs to the site's zoom.
+      // A second finger means a pinch, which changes the size of the page instead.
       if (!touch.turn) touch = null;
       return;
     }
@@ -258,18 +258,19 @@ globalThis.comixPageFlip = ({ layer, sendKey, onPastEnd }) => {
     touch.lastTime = event.timeStamp;
     draw(touch.turn, progress(touch.turn, dx * touch.way));
   };
+  // The site turns the page itself when a tap near an edge is lifted, on top of our turn.
+  // Lifting outside its reader avoids that, and still tells its slider the finger is gone.
+  const liftOutside = (event) => {
+    event.stopImmediatePropagation();
+    const { pointerId, pointerType, isPrimary, clientX, clientY } = event;
+    document.documentElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId, pointerType, isPrimary, clientX, clientY }));
+  };
   const onEnd = (event) => {
     if (!touch || event.pointerId !== touch.id) return;
     const { turn, speed, moved, pastEnd, way, x } = touch;
     touch = null;
     if (moved) ignoreClicksUntil = performance.now() + 400;
-    else if (event.type === 'pointerup') {
-      // The site turns the page itself when a tap near an edge is lifted, on top of our turn.
-      // Lifting outside its reader avoids that, and still tells its slider the finger is gone.
-      event.stopImmediatePropagation();
-      const { pointerId, pointerType, isPrimary, clientX, clientY } = event;
-      document.documentElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId, pointerType, isPrimary, clientX, clientY }));
-    }
+    else if (event.type === 'pointerup') liftOutside(event);
     if (pastEnd && event.type === 'pointerup' && (event.clientX - x) * way > PAST_END_DRAG) onPastEnd();
     if (!turn || turn.over) return;
     const done = turn.forward ? turn.t : 1 - turn.t;
@@ -278,7 +279,7 @@ globalThis.comixPageFlip = ({ layer, sendKey, onPastEnd }) => {
   };
 
   return {
-    turnPage, onDown, onMove, onEnd,
+    turnPage, onDown, onMove, onEnd, liftOutside, isZoomed,
     isDragging: () => !!touch?.turn,
     ignoresClick: () => performance.now() < ignoreClicksUntil,
     cancel: () => { touch = null; if (current) remove(current); },

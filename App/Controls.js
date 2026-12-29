@@ -9,9 +9,10 @@
 
   const home = globalThis.comixHome || location.origin;
   const PROGRESS = 'comixwrap.progress', HINT = 'comixwrap.hintSeen';
-  const MODE = 'comixwrap.readingMode';
+  const MODE = 'comixwrap.readingMode', PAGE_SIZE = 'comixwrap.pageSize';
   const FIND_NEXT = '#cw-next';   // on a finished chapter's address: go on to the one after it
   const SIDE_ZONE = 0.24;     // share of the width at each side that turns the page
+  const SMALLEST_PAGE = 0.5, SIZE_STEP = 0.1;   // 1 is a page that fits the screen
   const SCROLL_STEP = 0.85;   // share of the screen one tap scrolls in long-strip mode
   const TALLEST_PAGE = 2.6;   // height / width; taller images are webtoon strips, not pages
 
@@ -224,6 +225,9 @@
     html.cw-reading .rpage-progress { display: none !important; }
     html.cw-reading .rpage-swiper { touch-action: none !important; }
 
+    /* Pages smaller than the screen. Saved chapters have no zoom container around the page. */
+    html.cw-small .rpage-swiper .rpage-zoom-container, html.cw-small[data-offline] .rpage-swiper .rpage-page { transform: scale(var(--cw-size)); }
+
     /* Chapter catalogue. */
     .rpage-modal--chaplist :has(> .rpage-chaplist__body) { display: flex !important; flex-direction: column; width: min(94vw, 780px) !important;
       max-width: none !important; height: min(88vh, 1100px) !important; max-height: none !important; border-radius: 24px !important; }
@@ -270,6 +274,7 @@
   // The site moves 5% per press in long-strip mode, which takes too many taps, so press twice.
   // It ignores a second press that arrives before the first has been drawn.
   const resize = (name) => () => {
+    if (changesPageSize(name)) return setPageSize(pageSize + (name === 'larger' ? SIZE_STEP : -SIZE_STEP));
     press(name)();
     if (isStrip()) setTimeout(press(name), 60);
   };
@@ -342,6 +347,65 @@
     },
     onPastEnd: goPastEnd,
   });
+
+  // ---- Pages smaller than the screen -------------------------------------------------------
+  // The site can shrink a long strip, but when turning pages it stops once the page fits the
+  // screen. From there the app takes over, and hands back to the site's zoom above that size.
+  let pageSize = Math.min(1, Math.max(SMALLEST_PAGE, Number(store.get(localStorage, PAGE_SIZE)) || 1));
+  const changesPageSize = (name) => !isStrip() && !flip.isZoomed() && (name === 'smaller' || pageSize < 1);
+  const showPageSize = () => {
+    const root = document.documentElement;
+    root.style.setProperty('--cw-size', pageSize);
+    root.classList.toggle('cw-small', pageSize < 1);
+  };
+  const setPageSize = (size, isFinal = true) => {
+    const rounded = Math.round(size * 100) / 100;
+    pageSize = rounded > 0.97 ? 1 : Math.max(SMALLEST_PAGE, rounded);
+    showPageSize();
+    if (isFinal) store.set(localStorage, PAGE_SIZE, pageSize);
+    syncSoon();
+  };
+
+  // Pinching in shrinks the page, and pinching out brings it back to the size of the screen.
+  // Pinching out from there is the site's zoom.
+  const pinch = (() => {
+    const START = 10;   // pixels the fingers move before it is clear which way they are going
+    const fingers = new Map();
+    let from = null;
+    const distance = () => {
+      const [a, b] = [...fingers.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    const move = (event) => {
+      if (!fingers.has(event.pointerId)) return;
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (!from || from.isSites) return;
+      const change = fingers.size > 1 ? distance() - from.distance : 0;
+      if (!from.isOurs && Math.abs(change) >= START) {
+        if (change > 0 && from.size === 1) { from.isSites = true; return; }
+        from.isOurs = true;
+      }
+      event.stopImmediatePropagation();   // or the site would zoom or slide the page as well
+      if (from.isOurs && fingers.size > 1) setPageSize(from.size * distance() / from.distance, false);
+    };
+    return {
+      onDown(event, isOnPage) {
+        if (event.pointerType !== 'touch') return;
+        if (event.isPrimary) { fingers.clear(); from = null; }
+        if (!isOnPage) return;
+        fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (fingers.size !== 2 || from || flip.isDragging() || flip.isZoomed() || !$('.swiper-slide-active .rpage-page')) return;
+        from = { distance: Math.max(1, distance()), size: pageSize };
+      },
+      onMove: move,
+      onEnd(event) {
+        if (!fingers.delete(event.pointerId) || !from) return;
+        if (!from.isSites && event.type === 'pointerup') flip.liftOutside(event);
+        if (from.isOurs) setPageSize(pageSize);
+        if (!fingers.size) from = null;
+      },
+    };
+  })();
 
   // ---- Flipping or scrolling ---------------------------------------------------------------
   // The site calls this the reading direction and keeps it in its settings panel.
@@ -492,6 +556,13 @@
       el.hidden = !target;
       el.disabled = !!target?.disabled;
     }
+    // Turning pages, the app can shrink them itself, also in saved chapters.
+    showPageSize();
+    if (!isStrip()) {
+      controls.smaller.hidden = controls.larger.hidden = false;
+      controls.smaller.disabled = changesPageSize('smaller') ? pageSize <= SMALLEST_PAGE : !!site.smaller()?.disabled;
+      controls.larger.disabled = !changesPageSize('larger') && (site.larger()?.disabled ?? true);
+    }
     const chapters = site.chapters();
     chapterButton.hidden = !chapters;
     const label = (chapters?.innerText || '').replace(/\s+/g, ' ').trim() || 'Chapters';
@@ -576,12 +647,16 @@
   }, true);
   addEventListener('dblclick', (event) => { if (isPageTap(event)) event.stopImmediatePropagation(); }, true);
 
-  addEventListener('pointerdown', (event) => flip.onDown(event, isPageTap(event) || isNextButton(event)), true);
+  addEventListener('pointerdown', (event) => {
+    pinch.onDown(event, isPageTap(event));
+    flip.onDown(event, isPageTap(event) || isNextButton(event));
+  }, true);
   addEventListener('pointermove', (event) => {
+    pinch.onMove(event);
     flip.onMove(event);
     if (flip.isDragging() && barsShown) showBars(false);
   }, true);
-  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, flip.onEnd, true);
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, (event) => { pinch.onEnd(event); flip.onEnd(event); }, true);
   addEventListener('touchmove', (event) => {
     if (!flip.isDragging()) return;
     event.preventDefault();

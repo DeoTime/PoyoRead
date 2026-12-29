@@ -24,6 +24,7 @@ A small iPad and iPhone app (iOS/iPadOS 16 or later) that shows comix.li full sc
 - Swipe to turn the page like paper, or tap the left or right side. Manga turns right to left, everything else left to right.
 - **Page flip** at the top switches between turning pages and scrolling. Manga starts with page turning, and Korean and Chinese webtoons start with scrolling. Your choice is remembered for each kind.
 - Tap the middle to show or hide the controls. They also hide when you scroll on, and stay hidden when a chapter opens.
+- When turning pages, pinch in or tap **Smaller** to shrink the page below the size of the screen, down to half. Pinch out or tap **Larger** to bring it back. The size is remembered.
 - Drag the slider at the bottom to jump to a page.
 - Tap the chapter number at the top for the chapter catalogue, which shows what you have read.
 - Your page in every chapter is saved, so closing the app or the chapter never loses your place.
@@ -51,7 +52,7 @@ What you type is sent to Google and AniList.
 - If a page can't load and that chapter is saved, the saved copy opens instead.
 - Saving runs while the app is on screen and carries on the next time you open it. The iPad stays awake meanwhile.
 - If a chapter can't be saved, the ones after it still are. **Downloaded** says what went wrong and has **Try again**.
-- Saved chapters have the same controls, but no zoom.
+- Saved chapters have the same controls, but can't be zoomed in. Their page size is remembered separately.
 - If you are signed in to the site, saving a chapter may count as reading it there.
 - Deleting the app, or its container in LiveContainer, deletes the downloads.
 

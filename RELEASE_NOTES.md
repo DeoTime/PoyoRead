@@ -1,5 +1,6 @@
-## Latest fixes
+## Latest changes
 
+- Pages can now be made smaller than the screen when turning pages. Pinch in, or tap **Smaller**. The size is remembered.
 - Search no longer gets stuck when the site is down or one of its pages is slow.
 - Search no longer mixes in results or errors from an earlier search.
 
