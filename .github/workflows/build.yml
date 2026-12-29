@@ -26,6 +26,8 @@ jobs:
           test -f "$app/ComixWrap"
           test -f "$app/Assets.car"
           test -f "$app/Settings.bundle/Root.plist"
+          for file in Progress UI PageFlip Library Search Controls PageLinks Offline; do test -f "$app/$file.js"; done
+          test -f "$app/Offline.html"
           mkdir Payload
           cp -R "$app" Payload/
           zip -qry ComixWrap.ipa Payload

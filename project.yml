@@ -6,13 +6,33 @@ targets:
   ComixWrap:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
+        excludes: ["*.js", "*.html"]
+      - path: App/Progress.js
+        buildPhase: resources
+      - path: App/UI.js
+        buildPhase: resources
+      - path: App/PageFlip.js
+        buildPhase: resources
+      - path: App/Library.js
+        buildPhase: resources
+      - path: App/Search.js
+        buildPhase: resources
+      - path: App/Controls.js
+        buildPhase: resources
+      - path: App/PageLinks.js
+        buildPhase: resources
+      - path: App/Offline.js
+        buildPhase: resources
+      - path: App/Offline.html
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Comix
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark

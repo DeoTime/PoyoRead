@@ -3,10 +3,12 @@ import WebKit
 
 final class WebViewController: UIViewController {
     private let webView: WKWebView
+    private let downloads: Downloads
     private let refresh = UIRefreshControl()
     private let notice = UIButton(configuration: .filled())
     private let errorLabel = UILabel()
     private let errorView = UIStackView()
+    private let downloadsButton = UIButton(configuration: .filled())
 
     private var loadedHome = Site.home
     private var requestedURL: URL?
@@ -21,11 +23,9 @@ final class WebViewController: UIViewController {
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.preferences.isElementFullscreenEnabled = true
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: PageScript.hideTapHijacker,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let downloads = Downloads()
+        self.downloads = downloads
+        configuration.setURLSchemeHandler(downloads, forURLScheme: Downloads.scheme)
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
     }
@@ -39,36 +39,64 @@ final class WebViewController: UIViewController {
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
+        for name in ["comixProgress", "comixDownloads"] {
+            webView.configuration.userContentController.add(self, contentWorld: .defaultClient, name: name)
+        }
+        downloads.host = view
+        downloads.onChange = { [weak self] list in self?.showDownloads(list) }
         webView.isOpaque = false
         webView.backgroundColor = background
         webView.scrollView.backgroundColor = background
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         refresh.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
-        webView.scrollView.refreshControl = refresh
+        allowBrowsingGestures(true)
 
         setUpErrorView()
         setUpNotice()
         layOut()
 
         // Also fires when the site changes page without a full load.
-        urlObservation = webView.observe(\.url) { webView, _ in
-            if let url = webView.url, Site.isHomeSite(url) { Site.lastPage = url }
+        urlObservation = webView.observe(\.url) { [weak self] webView, _ in
+            guard let url = webView.url, Site.isHomeSite(url) || Site.isSavedCopy(url) else { return }
+            Site.lastPage = url
+            self?.allowBrowsingGestures(!Site.isChapter(url))
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(cameToForeground),
             name: UIApplication.willEnterForegroundNotification, object: nil
         )
         openPage(Site.lastPage ?? Site.home)
+        downloads.resume()
     }
 
     // MARK: Loading
+
+    private func installScripts() {
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(
+            source: PageScript.hideTapHijacker, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        guard let controls = PageScript.controls(home: Site.home, progress: Site.progress) else { return }
+        // Runs in its own script space, so its names can't clash with the site's scripts.
+        content.addUserScript(WKUserScript(
+            source: controls, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
+    }
+
+    /// Pull to reload and edge swipes. Off while reading, where the same drags turn pages.
+    private func allowBrowsingGestures(_ allowed: Bool) {
+        webView.allowsBackForwardNavigationGestures = allowed
+        webView.scrollView.refreshControl = allowed ? refresh : nil
+        webView.scrollView.bounces = allowed
+    }
 
     private func openPage(_ url: URL) {
         errorView.isHidden = true
         loadedHome = Site.home
         requestedURL = url
         isOpening = true
+        installScripts()
         webView.load(URLRequest(url: url))
     }
 
@@ -79,6 +107,7 @@ final class WebViewController: UIViewController {
     /// Picks up a new site address typed into the iPad's Settings app.
     @objc private func cameToForeground() {
         if Site.home != loadedHome { openPage(Site.home) }
+        downloads.resume()
     }
 
     private func showError(_ error: Error) {
@@ -88,6 +117,13 @@ final class WebViewController: UIViewController {
         let wasStopped = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled)
             || (error.domain == "WebKitErrorDomain" && error.code == 102)
         guard !wasStopped else { return }
+        // Without a connection, a chapter that is saved opens from the iPad instead.
+        let failedURL = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? requestedURL
+        if let failedURL, !Site.isSavedCopy(failedURL), let copy = savedCopy(of: failedURL.path) {
+            openPage(copy)
+            return
+        }
+        downloadsButton.isHidden = !downloads.chapters.contains { $0.status == .done }
         errorLabel.text = "Couldn't load the page.\n\(error.localizedDescription)\n\n"
             + "If the site has moved, change its address in this app's settings in LiveContainer."
         errorView.isHidden = false
@@ -152,7 +188,9 @@ final class WebViewController: UIViewController {
         let home = UIButton(configuration: .plain(), primaryAction: UIAction(title: "Go to home page") { [weak self] _ in
             self?.openPage(Site.home)
         })
-        [errorLabel, retry, home].forEach(errorView.addArrangedSubview)
+        downloadsButton.configuration?.title = "Open downloads"
+        downloadsButton.addAction(UIAction { [weak self] _ in self?.openPage(Downloads.library) }, for: .touchUpInside)
+        [errorLabel, downloadsButton, retry, home].forEach(errorView.addArrangedSubview)
         errorView.axis = .vertical
         errorView.alignment = .center
         errorView.spacing = 16
@@ -192,7 +230,7 @@ final class WebViewController: UIViewController {
             errorView.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
             errorView.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor),
             notice.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            notice.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -16),
+            notice.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -84),
             notice.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32)
         ])
     }
@@ -230,7 +268,10 @@ extension WebViewController: WKNavigationDelegate {
         guard target.isMainFrame else {
             return isInternal || ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .allow : .cancel
         }
-        if isInternal || Site.opensInApp(url) { return .allow }
+        if isInternal || Site.opensInApp(url) || Site.isSavedCopy(url) {
+            installScripts()   // so that every page starts with the newest reading progress
+            return .allow
+        }
 
         if isOpening {
             isOpening = false
@@ -261,6 +302,51 @@ extension WebViewController: WKNavigationDelegate {
     /// iPadOS shuts pages down when memory runs low. Without this the screen would stay blank.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         reload()
+    }
+}
+
+// MARK: - Reading progress and downloads
+
+extension WebViewController: WKScriptMessageHandler {
+    /// What Library.js asks for.
+    private struct DownloadRequest: Decodable {
+        let action: String
+        let paths: [String]?
+        let more: Int?
+    }
+
+    func userContentController(_ content: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
+        if message.name == "comixProgress" {
+            Site.progress = ReadingProgress.join(Site.progress, with: text)
+            return
+        }
+        guard let request = try? JSONDecoder().decode(DownloadRequest.self, from: Data(text.utf8)) else { return }
+        let paths = request.paths ?? []
+        switch request.action {
+        case "list":
+            showDownloads(downloads.report)
+            showProgress()
+        case "add": downloads.add(paths, more: min(max(request.more ?? 0, 0), 50))
+        case "remove": downloads.remove(paths)
+        case "retry": downloads.resume()
+        case "stop": downloads.stop()
+        case "open": if let path = paths.first, let copy = savedCopy(of: path) { openPage(copy) }
+        default: break
+        }
+    }
+
+    private func showDownloads(_ list: String) {
+        webView.evaluateJavaScript("globalThis.comixDownloadsChanged?.(\(list)); null", in: nil, in: .defaultClient)
+    }
+
+    /// A page brought back by the Back gesture still has the progress from when it was left.
+    private func showProgress() {
+        webView.evaluateJavaScript("globalThis.comixProgressChanged?.(\(Site.progress ?? "{}")); null", in: nil, in: .defaultClient)
+    }
+
+    private func savedCopy(of path: String) -> URL? {
+        downloads.isSaved(path) ? URL(string: path, relativeTo: Downloads.library)?.absoluteURL : nil
     }
 }
 
