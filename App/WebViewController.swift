@@ -16,6 +16,7 @@ final class WebViewController: UIViewController {
     private var noticeTimer: Timer?
     private var noticeURL: URL?
     private var isCheckingForUpdate = false
+    private var hasCheckedAtLaunch = false
 
     init() {
         let configuration = WKWebViewConfiguration()
@@ -61,6 +62,12 @@ final class WebViewController: UIViewController {
             name: UIApplication.willEnterForegroundNotification, object: nil
         )
         openPage(Site.lastPage ?? Site.home)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !hasCheckedAtLaunch else { return }
+        hasCheckedAtLaunch = true
         checkForUpdate()
     }
 
@@ -81,7 +88,8 @@ final class WebViewController: UIViewController {
     @objc private func cameToForeground() {
         // Picks up a new site address typed into the iPad's Settings app.
         if Site.home != loadedHome { openPage(Site.home) }
-        checkForUpdate()
+        // Launching always checks. Switching back to the app only does so now and then.
+        if Updater.isCheckDue { checkForUpdate() }
     }
 
     private func showError(_ error: Error) {
@@ -150,12 +158,16 @@ final class WebViewController: UIViewController {
     // MARK: Updates
 
     private func checkForUpdate() {
-        guard !isCheckingForUpdate, Updater.isCheckDue else { return }
+        guard !isCheckingForUpdate else { return }
         isCheckingForUpdate = true
         Task {
             defer { isCheckingForUpdate = false }
             do {
                 if let update = try await Updater.findUpdate() {
+                    // Wait for any other message to close, so the offer isn't lost.
+                    while presentedViewController != nil || view.window == nil {
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
                     offer(update)
                 } else {
                     Updater.waitBeforeNextCheck(hours: 1)
@@ -167,7 +179,6 @@ final class WebViewController: UIViewController {
     }
 
     private func offer(_ update: Updater.Update) {
-        guard presentedViewController == nil, view.window != nil else { return }
         Updater.waitBeforeNextCheck(hours: 1)
         let appFolder = Bundle.main.bundleURL.lastPathComponent
         let alert = UIAlertController(

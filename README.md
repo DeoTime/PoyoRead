@@ -29,13 +29,13 @@ The IPA is unsigned. LiveContainer signs it with its own certificate, so this ap
 
 ## Updates
 
-The app looks for a new release when you open it, at most once an hour. When there is one:
+The app looks for a new release every time it starts, and at most once an hour when you switch back to it. When there is one, a message pops up:
 
 1. Tap **Update**. LiveContainer asks if it may open a web page and close the app. Tap **OK**.
 2. LiveContainer restarts and downloads the new version.
 3. When it says the app already exists, pick `com.comixwrap.app.app` to replace it. Your sign-in and settings are kept. **Install as new** would add a second, empty copy.
 
-**Later** hides the message for a day. Installing this way needs LiveContainer 3.7 or later. Outside LiveContainer, **Update** opens the release page instead.
+**Later** hides the message until the app next starts, or for a day if you leave it running. Installing this way needs LiveContainer 3.7 or later. Outside LiveContainer, **Update** opens the release page instead.
 
 Version 1.0 can't update itself, so install the first release after it by hand.
 
