@@ -1,5 +1,6 @@
 ## Latest changes
 
+- PoyoRead can now be installed as a normal app, without LiveContainer, when it is signed with your own certificate. That copy updates itself too.
 - The app is now called PoyoRead and has a new icon. Updating keeps your sign-in, library and downloads.
 - Pages can now be made smaller than the screen when turning pages. Pinch in, or tap **Smaller**. The size is remembered.
 - Search no longer gets stuck when the site is down or one of its pages is slow.

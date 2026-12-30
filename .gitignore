@@ -4,3 +4,10 @@ Payload/
 *.xcodeproj/
 App/Info.plist
 .DS_Store
+signer/signer.env
+signer/out/
+signer/asked/
+signer/certs/
+signer/worker/.wrangler/
+*.p12
+*.mobileprovision

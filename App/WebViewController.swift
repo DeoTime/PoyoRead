@@ -218,13 +218,9 @@ final class WebViewController: UIViewController {
 
     private func offer(_ update: Updater.Update) {
         Updater.waitBeforeNextCheck(hours: 1)
-        let appFolder = Bundle.main.bundleURL.lastPathComponent
         let alert = UIAlertController(
             title: "Version \(update.version) is available",
-            message: Updater.isInLiveContainer
-                ? "LiveContainer restarts to install it. Tap OK when it asks to open a web page, "
-                    + "then pick \(appFolder) to replace this version. You stay signed in."
-                : "Download it from the release page.",
+            message: update.steps,
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "Later", style: .cancel) { _ in Updater.waitBeforeNextCheck(hours: 24) })

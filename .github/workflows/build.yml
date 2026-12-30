@@ -1,6 +1,8 @@
 name: Build iPad app
 on:
   push:
+    # The signer runs elsewhere, so a change to it alone is no new version of the app.
+    paths-ignore: [signer/**]
   workflow_dispatch:
 permissions:
   contents: read
@@ -108,3 +110,22 @@ jobs:
             gh release create "$TAG" PoyoRead.ipa manifest.plist \
               --target "$GITHUB_SHA" --title "PoyoRead $VERSION" --notes-file RELEASE_NOTES.md
           fi
+
+  # Has the signer look for the release right away (see signer/run.sh). It sends nothing but that.
+  tell:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Tell the signer
+        env:
+          SIGNER: ${{ secrets.SIGNER }}
+        run: |
+          if [ -z "$SIGNER" ]; then
+            echo "::notice::There is no secret SIGNER, so the signer finds this release by itself within five minutes."
+            exit 0
+          fi
+          # Quiet, because curl's own messages would have the address in them.
+          status=$(curl -s --retry 4 --retry-connrefused --max-time 30 -o /dev/null -w '%{http_code}' -X POST "${SIGNER%/}/look") || true
+          if [ "$status" = 202 ]; then echo "The signer is looking now."; else echo "::warning::The signer answered $status. It looks every five minutes anyway."; fi
