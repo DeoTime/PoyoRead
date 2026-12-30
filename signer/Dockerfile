@@ -10,3 +10,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl libmini
 COPY --from=build /zsign/bin/zsign /usr/local/bin/zsign
 COPY sign.py serve.py /app/
 WORKDIR /tmp
+# Read by another user than the one who copied them here, whatever their permissions were.
+RUN chmod -R a+rX /app

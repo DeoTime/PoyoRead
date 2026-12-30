@@ -29,7 +29,7 @@ enum Updater {
     }
 
     private static let latestRelease = URL(
-        string: "https://api.github.com/repos/DeoTime/comix-wrapper/releases/latest"
+        string: "https://api.github.com/repos/DeoTime/PoyoRead/releases/latest"
     )!
     private static let nextCheckKey = "next_update_check"
 

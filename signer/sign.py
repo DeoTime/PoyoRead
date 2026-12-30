@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-REPO = 'DeoTime/comix-wrapper'
+REPO = 'DeoTime/PoyoRead'
 # Never the profile's own app ID: another app signed with that one would be replaced by this.
 BUNDLE = 'com.comixwrap.app'
 APP = 'Payload/ComixWrap.app/'
@@ -148,8 +148,8 @@ def parts(version):
 
 def sign_newest(site):
     released = plistlib.loads(fetch(f'https://github.com/{REPO}/releases/latest/download/manifest.plist'))['items'][0]
-    version, address = released['metadata']['bundle-version'], released['assets'][0]['url']
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not address.startswith(f'https://github.com/{REPO}/releases/download/v{version}/'):
+    version, file = released['metadata']['bundle-version'], released['assets'][0]['url'].rsplit('/', 1)[-1]
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'\w+\.ipa', file):
         raise Refused('The release says nothing usable of itself.')
     p12, profile_data = (CERTS / 'Distribution.p12').read_bytes(), (CERTS / 'Distribution.mobileprovision').read_bytes()
     profile = read_profile(profile_data)
@@ -160,8 +160,8 @@ def sign_newest(site):
             return None
 
     listed = json.loads(fetch(f'https://api.github.com/repos/{REPO}/releases/tags/v{version}'))
-    digest = next(asset['digest'] for asset in listed['assets'] if asset['browser_download_url'] == address)
-    data = fetch(address, MOST)
+    digest = next(asset['digest'] for asset in listed['assets'] if asset['name'] == file)
+    data = fetch(f'https://github.com/{REPO}/releases/download/v{version}/{file}', MOST)
     if digest != 'sha256:' + hashlib.sha256(data).hexdigest():
         raise Refused('The download isn’t what the release lists.')
 
